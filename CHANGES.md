@@ -3,6 +3,7 @@ Unreleased
 
 ### New Features
 * Add `only_attributes` option to show only the listed attributes on a per-model basis, the counterpart to `exclude_attributes` (#486)
+* Add glob and regex pattern support to `only_attributes` and `exclude_attributes`, for attribute names as well as for the model names they are keyed by, so one rule can cover several models or columns (#486)
 
 ### Internal
 * Remove unnecessary `ostruct` runtime dependency; replace stale `pry-nav` with `pry-byebug` (#481)

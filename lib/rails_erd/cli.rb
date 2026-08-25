@@ -59,7 +59,7 @@ Choice.options do
 
   option :only do
     long "--only"
-    desc "Filter to only include listed models in diagram."
+    desc "Filter to only include listed models in diagram. Accepts exact names, globs or /regexes/."
   end
 
   option :only_recursion_depth do
@@ -69,17 +69,17 @@ Choice.options do
 
   option :exclude do
     long "--exclude"
-    desc "Filter to exclude listed models in diagram."
+    desc "Filter to exclude listed models in diagram. Accepts exact names, globs or /regexes/."
   end
 
   option :only_attributes do
     long "--only_attributes=MODEL.ATTRIBUTE,..."
-    desc "Show only the listed attributes for a model, e.g. Book.title,Book.isbn. Models that are not listed keep all their attributes."
+    desc "Show only the listed attributes for a model, e.g. Book.title,Book.isbn. Models that are not matched keep all their attributes. Model and attribute may be exact names, globs or /regexes/."
   end
 
   option :exclude_attributes do
     long "--exclude_attributes=MODEL[.ATTRIBUTE],..."
-    desc "Hide attributes per model. Use Model to hide all its attributes or Model.attribute to hide one, e.g. BigTable,User.password_digest."
+    desc "Hide attributes per model. Use Model to hide all its attributes or Model.attribute to hide one, e.g. BigTable,User.password_digest. Model and attribute may be exact names, globs or /regexes/."
   end
 
   option :sort do
