@@ -55,13 +55,13 @@ module RailsERD
   # attributes:: Selects which attributes to display. Can be any combination of
   #              +:content+, +:primary_keys+, +:foreign_keys+, +:timestamps+, or
   #              +:inheritance+.
-  # only_attributes:: Shows only the listed attributes for the given models,
+  # only_attributes:: Shows only the listed attributes for the matching models,
   #                   without affecting other models. Accepts a hash that maps
   #                   model names to a list of attribute names to keep. From the
   #                   command line it can also be given as a comma separated
   #                   string of +Model.attribute+ entries, for example
   #                   <tt>only_attributes="Book.title,Book.isbn"</tt>. Models
-  #                   that are not listed keep all of their attributes. Unlike
+  #                   that are not matched keep all of their attributes. Unlike
   #                   +exclude_attributes+ it cannot be set to +true+.
   # exclude_attributes:: Hides attributes on a per-model basis, without affecting
   #                      other models. Accepts a hash that maps model names to
@@ -72,6 +72,11 @@ module RailsERD
   #                      +Model.attribute+ (hide a single attribute), for example
   #                      <tt>exclude_attributes="BigTable,User.password_digest"</tt>.
   #                      Applied after +only_attributes+.
+  #
+  # Both attribute options accept exact names, glob patterns or
+  # <tt>/regexes/</tt> for the model as well as for the attribute names, so a
+  # single rule can cover several models or columns. The same pattern types are
+  # available for the +only+ and +exclude+ options.
   # disconnected:: Set to +false+ to exclude entities that are not connected to other
   #                entities. Defaults to +false+.
   # indirect:: Set to +false+ to exclude relationships that are indirect.
@@ -94,15 +99,20 @@ module RailsERD
       end
 
       # Canonicalises an attribute filter option (+only_attributes+ or
-      # +exclude_attributes+) into a hash that maps model names (as strings) to
-      # either +true+ (the whole model was named, without any attribute) or an
-      # array of attribute names. Accepts several input shapes:
+      # +exclude_attributes+) into a hash that maps model patterns (as strings)
+      # to either +true+ (the whole model was named, without any attribute) or
+      # an array of attribute patterns. Accepts several input shapes:
       #
       #   * a hash, e.g. <tt>{ "BigTable" => true, "User" => ["password_digest"] }</tt>
       #     (values may be +true+/+"all"+ to name the whole model, +false+/+nil+
       #     to name no attributes, or a comma separated string / array of names);
       #   * a string or array of <tt>Model</tt> / <tt>Model.attribute</tt>
       #     entries, e.g. <tt>"BigTable,User.password_digest"</tt>.
+      #
+      # Both model and attribute patterns may be exact names, glob patterns or
+      # <tt>/regexes/</tt>; see Diagram#matches_pattern?. A rule applies to
+      # every model its pattern matches, and rules that match the same model are
+      # merged.
       #
       # How +true+ and an empty list are interpreted is up to the caller: for
       # +exclude_attributes+ they mean "hide every attribute" and "hide none",
@@ -117,8 +127,7 @@ module RailsERD
         else
           entries = Array(value).flat_map { |entry| entry.to_s.split(",") }
           entries.each_with_object({}) do |entry, result|
-            model, attribute = entry.split(".", 2)
-            model = model.to_s.strip
+            model, attribute = split_attribute_filter_entry(entry.strip)
             next if model.empty?
 
             if attribute.nil?
@@ -175,6 +184,19 @@ module RailsERD
 
       def callbacks
         @callbacks ||= Hash.new { proc {} }
+      end
+
+      # Splits a <tt>Model[.attribute]</tt> entry into its model and attribute
+      # parts. The model part may be a regex pattern that contains dots of its
+      # own, so a leading <tt>/.../</tt> is consumed whole before looking for
+      # the dot that separates the attribute.
+      def split_attribute_filter_entry(entry)
+        if entry.start_with?("/") && (match = entry.match(%r{\A(/.+?/[imx]*)(?:\.(.*))?\z}))
+          [match[1], match[2]]
+        else
+          model, attribute = entry.split(".", 2)
+          [model.to_s.strip, attribute]
+        end
       end
 
       def normalize_attribute_filter_value(attrs)
@@ -356,9 +378,9 @@ module RailsERD
       entity.attributes.select { |attribute|
         # Keep only the attributes listed for this specific model, mirroring how
         # :only is applied before :exclude when filtering entities.
-        next false if only != :all && !only.include?(attribute.name)
+        next false if only != :all && !matches_any_pattern?(only, attribute.name)
         # Hide attributes excluded for this specific model.
-        next false if excluded.include?(attribute.name)
+        next false if matches_any_pattern?(excluded, attribute.name)
         # Hide every attribute when the :attributes option is off or the entity
         # is specialized (its attributes are shown on the parent instead).
         next false if !options.attributes || entity.specialized?
@@ -369,23 +391,44 @@ module RailsERD
 
     # Returns the attributes the given entity is restricted to through the
     # +only_attributes+ option. Returns +:all+ when no restriction applies,
-    # which is the case when the model is not listed at all, or is listed
-    # without naming any attribute.
+    # which is the case when no rule matches the model, or a matching rule
+    # named the model without naming any attribute.
     def only_attributes_for(entity)
-      spec = normalized_only_attributes[entity.name]
-      return :all if spec.nil? || spec == true
+      spec = attribute_filter_for(normalized_only_attributes, entity)
+      return :all if spec == true
 
-      names = Array(spec)
-      names.empty? ? :all : names
+      spec.empty? ? :all : spec
     end
 
     # Returns the attribute exclusions configured for the given entity through
     # the +exclude_attributes+ option. Returns +:all+ when every attribute
-    # should be hidden, or an array of attribute names otherwise.
+    # should be hidden, or an array of attribute patterns otherwise.
     def excluded_attributes_for(entity)
-      spec = normalized_exclude_attributes[entity.name]
+      spec = attribute_filter_for(normalized_exclude_attributes, entity)
       return :all if spec == true
-      Array(spec)
+
+      spec
+    end
+
+    # Merges the rules of an attribute filter that apply to the given entity.
+    # Model keys are patterns, so several rules can match one model; their
+    # attribute patterns are unioned. Returns +true+ as soon as a matching rule
+    # names the whole model, and an array of attribute patterns otherwise (empty
+    # when no rule matches the entity at all).
+    def attribute_filter_for(filter, entity)
+      return [] if filter.empty?
+
+      name = entity.name.to_s
+      filter.each_with_object([]) do |(model_pattern, attributes), patterns|
+        next unless matches_pattern?(model_pattern, name)
+        return true if attributes == true
+
+        patterns.concat(Array(attributes))
+      end
+    end
+
+    def matches_any_pattern?(patterns, name)
+      patterns.any? { |pattern| matches_pattern?(pattern, name) }
     end
 
     def normalized_only_attributes

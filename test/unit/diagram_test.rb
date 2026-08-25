@@ -523,6 +523,143 @@ class DiagramTest < ActiveSupport::TestCase
     assert_equal [], attribute_lists[Book].map(&:name)
   end
 
+  # Pattern matching for only_attributes/exclude_attributes ====================
+  test "generate should hide attributes matching a glob pattern" do
+    create_model "Book", :title => :string, :created_at => :datetime, :created_on => :date
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => { "Book" => ["created_*"] },
+      :attributes => [:content, :timestamps])
+    assert_equal %w{title}, attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should hide attributes matching a regex pattern" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => { "Book" => ["/title$/"] })
+    assert_equal %w{pages}, attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should keep only attributes matching a glob pattern" do
+    create_model "Book", :title => :string, :title_sort => :string, :pages => :integer
+    attribute_lists = retrieve_attribute_lists(:only_attributes => { "Book" => ["title*"] })
+    assert_equal %w{title title_sort}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "generate should keep only attributes matching a regex pattern" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    attribute_lists = retrieve_attribute_lists(:only_attributes => { "Book" => ["/^(sub)?title$/"] })
+    assert_equal %w{subtitle title}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "generate should hide attributes for every model matching a glob pattern" do
+    create_module_model "Admin::User", :name => :string, :secret => :string
+    create_module_model "Admin::Role", :name => :string, :secret => :string
+    create_model "Book", :secret => :string
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => { "Admin::*" => ["secret"] })
+    assert_equal %w{name}, attribute_lists[Admin::User].map(&:name)
+    assert_equal %w{name}, attribute_lists[Admin::Role].map(&:name)
+    assert_equal %w{secret}, attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should hide all attributes for every model matching a glob pattern" do
+    create_module_model "Admin::User", :name => :string
+    create_model "Book", :title => :string
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => { "Admin::*" => true })
+    assert_equal [], attribute_lists[Admin::User].map(&:name)
+    assert_equal %w{title}, attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should keep only attributes for every model matching a regex pattern" do
+    create_model "AdminUser", :name => :string, :secret => :string
+    create_model "AdminRole", :name => :string, :secret => :string
+    create_model "Book", :name => :string, :secret => :string
+    attribute_lists = retrieve_attribute_lists(:only_attributes => { "/^Admin/" => ["name"] })
+    assert_equal %w{name}, attribute_lists[AdminUser].map(&:name)
+    assert_equal %w{name}, attribute_lists[AdminRole].map(&:name)
+    assert_equal %w{name secret}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "generate should merge exclude_attributes rules that match the same model" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => {
+      "Boo*" => ["subtitle"], "Book" => ["pages"] })
+    assert_equal %w{title}, attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should merge only_attributes rules that match the same model" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    attribute_lists = retrieve_attribute_lists(:only_attributes => {
+      "Boo*" => ["subtitle"], "Book" => ["pages"] })
+    assert_equal %w{pages subtitle}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "generate should hide all attributes when any matching exclude_attributes rule is true" do
+    create_model "Book", :title => :string, :subtitle => :string
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => {
+      "Boo*" => true, "Book" => ["subtitle"] })
+    assert_equal [], attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should keep all attributes when any matching only_attributes rule names the whole model" do
+    create_model "Book", :title => :string, :subtitle => :string
+    attribute_lists = retrieve_attribute_lists(:only_attributes => {
+      "Boo*" => true, "Book" => ["subtitle"] })
+    assert_equal %w{subtitle title}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "generate should merge matching exclude_attributes rules regardless of their order" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    first  = retrieve_attribute_lists(:exclude_attributes => { "Boo*" => ["subtitle"], "Book" => ["pages"] })
+    second = retrieve_attribute_lists(:exclude_attributes => { "Book" => ["pages"], "Boo*" => ["subtitle"] })
+    assert_equal %w{title}, first[Book].map(&:name)
+    assert_equal first[Book].map(&:name), second[Book].map(&:name)
+  end
+
+  test "generate should apply a matching exclude_attributes rule of true regardless of its order" do
+    create_model "Book", :title => :string, :subtitle => :string
+    attribute_lists = retrieve_attribute_lists(:exclude_attributes => {
+      "Book" => ["subtitle"], "Boo*" => true })
+    assert_equal [], attribute_lists[Book].map(&:name)
+  end
+
+  test "generate should merge matching only_attributes rules regardless of their order" do
+    create_model "Book", :title => :string, :subtitle => :string, :pages => :integer
+    first  = retrieve_attribute_lists(:only_attributes => { "Boo*" => ["subtitle"], "Book" => ["pages"] })
+    second = retrieve_attribute_lists(:only_attributes => { "Book" => ["pages"], "Boo*" => ["subtitle"] })
+    assert_equal %w{pages subtitle}, first[Book].map(&:name).sort
+    assert_equal first[Book].map(&:name).sort, second[Book].map(&:name).sort
+  end
+
+  test "generate should apply a matching only_attributes rule naming the whole model regardless of its order" do
+    create_model "Book", :title => :string, :subtitle => :string
+    attribute_lists = retrieve_attribute_lists(:only_attributes => {
+      "Book" => ["subtitle"], "Boo*" => true })
+    assert_equal %w{subtitle title}, attribute_lists[Book].map(&:name).sort
+  end
+
+  test "normalize_attribute_filter should keep a regex model pattern containing dots intact" do
+    assert_equal({ "/^Admin::.+/" => ["password"] },
+      Diagram.normalize_attribute_filter("/^Admin::.+/.password"))
+  end
+
+  test "normalize_attribute_filter should keep a bare regex model pattern intact" do
+    assert_equal({ "/^Admin::.+/" => true },
+      Diagram.normalize_attribute_filter("/^Admin::.+/"))
+  end
+
+  test "normalize_attribute_filter should keep a regex model pattern with flags intact" do
+    assert_equal({ "/^admin/i" => ["password"] },
+      Diagram.normalize_attribute_filter("/^admin/i.password"))
+  end
+
+  test "normalize_attribute_filter should keep a regex attribute pattern intact" do
+    assert_equal({ "Book" => ["/^created_/"] },
+      Diagram.normalize_attribute_filter("Book./^created_/"))
+  end
+
+  test "normalize_attribute_filter should accept glob patterns for models and attributes" do
+    assert_equal({ "Admin::*" => ["secret*"] },
+      Diagram.normalize_attribute_filter("Admin::*.secret*"))
+  end
+
   test "normalize_only_attributes should split namespaced models on the first dot only" do
     assert_equal({ "Admin::User" => ["email"] },
       Diagram.normalize_only_attributes("Admin::User.email"))

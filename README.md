@@ -217,10 +217,10 @@ The `attributes` option selects which *kinds* of attributes are displayed for
 every model. `only_attributes` and `exclude_attributes` refine that per model,
 mirroring the way `only` and `exclude` filter entities: use `only_attributes` to
 show just a few attributes of a model, or `exclude_attributes` to hide a few.
-Both are keyed by model name, and models that are not listed keep all of their
+Both are keyed by model name, and models that are not matched keep all of their
 attributes.
 
-**Showing only some attributes** — map a model name to the attributes to keep:
+**Showing only some attributes** — map a model to the attributes to keep:
 
 ```yaml
 only_attributes:
@@ -229,8 +229,8 @@ only_attributes:
     - isbn
 ```
 
-**Hiding some attributes** — map a model name to the attributes to hide, or to
-`true` to hide all of them:
+**Hiding some attributes** — map a model to the attributes to hide, or to `true`
+to hide all of them:
 
 ```yaml
 exclude_attributes:
@@ -239,6 +239,30 @@ exclude_attributes:
     - password_digest
     - remember_token
 ```
+
+**Patterns** — model names *and* attribute names accept the same three pattern
+types as `exclude` and `only`: exact names, globs, and `/regexes/`. This lets a
+single rule cover several models or several columns:
+
+```yaml
+exclude_attributes:
+  "SolidQueue::*": true       # glob model: hide the attributes of every SolidQueue model
+  "/^Admin/":                 # regex model: AdminUser, AdminRole, ...
+    - "*_token"               # glob attribute: anything ending in _token
+    - "/^encrypted_/"         # regex attribute: anything starting with encrypted_
+
+only_attributes:
+  "Report*":                  # glob model: Report, ReportRun, ...
+    - id
+    - "/^total_/"             # regex attribute: total_count, total_cents, ...
+```
+
+When more than one rule matches the same model, every matching rule applies:
+their attribute patterns are combined into one list, and the result does not
+depend on the order the rules are written in. Adding `"AdminUser": [legacy_id]`
+to the example above would hide `legacy_id` from `AdminUser` *on top of* the
+`*_token` and `/^encrypted_/` patterns it already picks up from `/^Admin/`,
+rather than replacing them.
 
 From the command line, both take a comma separated list of `Model.attribute`
 entries. `exclude_attributes` additionally accepts a bare `Model` to hide all of
@@ -254,6 +278,14 @@ bundle exec erd --only_attributes="Book.title,Book.isbn"
 bundle exec erd --exclude_attributes="BigTable,User.password_digest,User.remember_token"
 ```
 
+Patterns work on the command line too. A `/regex/` model pattern is recognized as
+a whole, so its own dots are not mistaken for the dot that separates the
+attribute:
+
+```bash
+bundle exec erd --exclude_attributes="SolidQueue::*,/^Admin::.+/.password_digest,Book./^created_/"
+```
+
 **Notes:**
 
 - Unlike `only`, listing a model in `only_attributes` does not affect any other
@@ -263,9 +295,15 @@ bundle exec erd --exclude_attributes="BigTable,User.password_digest,User.remembe
 - Both narrow down the attributes selected by `attributes`; naming an attribute in
   `only_attributes` does not display it when its kind is not displayed (for example a
   primary key while `attributes` is only `content`)
+- Of the rules matching one model, the widest wins: a `true` in `exclude_attributes`
+  hides every attribute of that model, and a bare model name in `only_attributes`
+  keeps every attribute, whatever the other matching rules narrow things down to
 - `only_attributes` cannot be set to `true` the way `exclude_attributes` can, because
   "show only all attributes" has no meaning. Use `attributes: false` or
   `exclude_attributes` to hide attributes
+- Patterns with `*` should be quoted in YAML to avoid parsing issues, and a pattern
+  containing a comma (such as `/^a{1,3}$/`) has to be given in YAML, since the
+  command line treats commas as entry separators
 
 ### Grouping models by namespace
 
